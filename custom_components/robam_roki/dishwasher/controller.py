@@ -203,6 +203,28 @@ def guard_operation(profile, v, data):
     require(v["auto"] == 0 or (mode == profile.DOOR_MODE and v["auto"] == 2), "自动门尚未就绪")
 
 
+def guard_request(profile, v, data):
+    """初次预查与写入前的后续状态共用相同条件。停止与启动各用自己的规则。"""
+    action = data["operation"]
+    if action in profile.LEVELS:
+        require(idle_for_level(v), "请在关机、无预约、机门复位且风机停止后调档")
+        require(
+            v.get(profile.LEVELS[action].field) == data["expected"]
+            and all(
+                valid_level(profile, op, v.get(spec.field))
+                for op, spec in profile.LEVELS.items()
+                if spec.key is not None
+            ),
+            "档位已变化或读数异常，请刷新",
+        )
+    elif action in profile.BOOKING:
+        guard_booking(profile, v, data)
+    elif action in profile.OPERATIONS:
+        guard_operation(profile, v, data)
+    else:
+        guard(v, action)
+
+
 def changed(profile, v, op, mode):
     if op == "power_off":
         return v["power"] == v["mode"] == v["left"] == 0 and not v["alarm"]
@@ -302,7 +324,7 @@ class Control:
         self.save_failed = False
         self.stats = None
         self.init_runtime()
-        self.channel = Channel(guid, profile, self._generation, self._notify)
+        self.channel = Channel(guid, profile, self._generation, self._notify, self._end_precheck)
 
     def restore(self, saved):
         # 旧核验数据只保留供回滚，不重新计算，也不写入状态属性。
@@ -408,6 +430,7 @@ class Control:
         self.block_until = 0
         self.start_pending_until = 0
         self.interrupt = 0
+        self._end_precheck()
         self.power_target = None
         self._power_task = None
         self._last_edge = (None, 0)
@@ -423,7 +446,7 @@ class Control:
             friendly_name=self.profile.MODEL + " 控制面板",
             icon="mdi:dishwasher",
             session=self.session,
-            version="1.12.0",
+            version="1.12.1",
             cycle_minutes=dict(self.learned),
             **self.menu,
             history_count=len(self.records),
@@ -449,6 +472,9 @@ class Control:
         require(not self.closed and not self.c.learn_active(), "通道状态已变化，已关闭或正在学习")
         return self.interrupt
 
+    def _end_precheck(self):
+        self._watch = self._latest = None
+
     def _notify(self, kind, value, pending=False):
         """处理归一化事件。返回 False 的旧状态不能用于完成正在等待的查询。"""
         if self.closed:
@@ -457,6 +483,16 @@ class Control:
             target = self.power_target
             if target is not None and value["power"] in (0, 1) and value["power"] != target:
                 return False
+            if self._watch is not None and (pending or self._latest is not None):
+                # 首帧由 _perform 校验。后续冲突立即使本次预查失效，恢复原值也不能复用。
+                if self._latest is not None:
+                    try:
+                        validate_status(value)  # 首帧已由 exchange → apply_report 检查完整性。
+                        guard_request(self.profile, value, self._watch)
+                    except ValueError:
+                        self.interrupt += 1
+                        self.session = secrets.token_hex(8)
+                self._latest = (value, int(time.time()))
             # 回读和电源推送由 apply_report 一次发布阶段与读数。普通推送仍即时通知。
             if self.stats:
                 self.stats.ingest("mqtt", value, publish=not pending and target is None)
@@ -582,7 +618,6 @@ class Control:
                 and level != expected,
                 "档位未改变或超出范围",
             )
-            field = profile.LEVELS[action].field
         staged = action in ("start", "schedule")
         target = data.get("target")
         require(action == "schedule" or "target" not in data, "请使用预约入口")
@@ -636,27 +671,12 @@ class Control:
                     if setting:
                         row.update(level=level, expected=expected)
                 change = self.interrupt
+                self._watch = data if row else None
                 v = await self.exchange("read")
                 if action == "read":
                     return
                 row.update(before=snapshot(v), phase="guard")
-                if setting:
-                    require(idle_for_level(v), "请在关机、无预约、机门复位且风机停止后调档")
-                    require(
-                        v.get(field) == expected
-                        and all(
-                            valid_level(profile, op, v.get(spec.field))
-                            for op, spec in profile.LEVELS.items()
-                            if spec.key is not None
-                        ),
-                        "档位已变化或读数异常，请刷新",
-                    )
-                elif booking:
-                    guard_booking(profile, v, data)
-                elif action in profile.OPERATIONS:
-                    guard_operation(profile, v, data)
-                else:
-                    guard(v, action)
+                guard_request(profile, v, data)
                 require(self.interrupt == change, "机门或设备状态已变化")
                 if action == "schedule":
                     delay = minutes_until(target)
@@ -705,6 +725,11 @@ class Control:
                     )
                 raise ValueError(self.note) from err
             finally:
+                latest = self._latest
+                self._end_precheck()
+                if latest is not None and row and row["result"] == "blocked":
+                    # 记录里的 before 保留初次预查，面板显示触发拦截后的最新状态。
+                    self.last, self.seen = latest
                 if row:
                     row["elapsed"] = round(time.time() - row["time"])
                     await self.remember(row)

@@ -5,12 +5,13 @@ from typing import NamedTuple
 
 
 class Channel(NamedTuple):
-    """通道只接收设备标识、机型和两个回调。事件计数由控制器维护。"""
+    """控制器维护事件计数。通道在真正写出控制帧前结束本次预查。"""
 
     guid: str
     profile: type
     generation: Callable[[], int]
     notify: Callable[[str, object, bool], bool]
+    before_write: Callable[[], None]
 
 
 class NotSent(ValueError):

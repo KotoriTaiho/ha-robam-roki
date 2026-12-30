@@ -104,6 +104,8 @@ class MQTTTransport:
                 require(time.monotonic() < deadline, "写锁等待超时或预查已过期，请刷新")
                 self.pending = (response, future)
                 self._received = now
+                if not reading:
+                    channel.before_write()
                 sent = True
                 writer.write(packet)
                 await asyncio.wait_for(writer.drain(), timing.drain)

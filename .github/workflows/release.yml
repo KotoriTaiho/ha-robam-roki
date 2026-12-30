@@ -15,11 +15,13 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Create release zip
-        run: |
-          zip -r robam_roki.zip custom_components/robam_roki
+      - name: Build and verify installation ZIPs
+        run: python3 tools/build_zip.py
 
       - name: Upload zip to release assets
         uses: softprops/action-gh-release@v3
         with:
-          files: robam_roki.zip
+          fail_on_unmatched_files: true
+          files: |
+            dist/robam_roki.zip
+            dist/robam_roki-custom_components.zip

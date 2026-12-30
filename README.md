@@ -3,6 +3,7 @@
 > **W76A-G2 个人维护分支 · 1.12.0**
 >
 > 本分支在上游 0.5.0 基础上增加单台老板 W76A-G2 洗碗机控制、用量记录和独立面板。
+> 从 [Actions 构建列表](https://github.com/KotoriTaiho/ha-robam-roki/actions?query=workflow%3A%22Build+W76G2+ZIPs%22) 打开最近成功的运行，在 Artifacts 中下载一个 ZIP。解压到 `custom_components/` 选 `robam_roki-custom_components.zip`。同时安装面板选 `robam_roki.zip`，解压到 HA 配置根目录。
 > 安装前请阅读 [适用范围、安装与回退](docs/w76g2.md)。下方徽章、版本和通用说明沿用上游，洗碗机的控制范围以分支文档为准。
 
 [![Validate & Test](https://github.com/darkaccount/ha-robam-roki/actions/workflows/validate.yml/badge.svg)](https://github.com/darkaccount/ha-robam-roki/actions/workflows/validate.yml)

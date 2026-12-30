@@ -1,0 +1,31 @@
+{
+  "schema": "roki-fixture/1",
+  "source": "hand",
+  "match": {
+    "dc": "RXWJ",
+    "dt": "W76G2"
+  },
+  "note": "Synthetic W76G2 program and telemetry example, not a real device capture.",
+  "properties": {
+    "powerState": 2,
+    "workMode": 1,
+    "workRemainSeconds": 82,
+    "setWorkTime": 150,
+    "additionalFunction": [
+      14
+    ],
+    "workProgressState": 0,
+    "doorLockState": 0,
+    "fanSwitch": 0,
+    "currentWaterTemp": 400
+  },
+  "expect": {
+    "work_status": "运行中",
+    "remaining_time": 82,
+    "work_mode": "强力洗",
+    "fan_status": "关闭",
+    "selected_extra": "UV储存（选项）",
+    "door_lock_code": 0,
+    "water_temp_code": 400
+  }
+}

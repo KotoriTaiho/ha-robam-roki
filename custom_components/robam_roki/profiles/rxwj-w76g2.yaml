@@ -1,0 +1,84 @@
+# W76A-G2 only. workRemainSeconds counts minutes on this model.
+# 27 is a phase even when paused. Lamp state and temperature scale unknown.
+# Manual door opening was checked by the owner. Keep actuator state separate.
+schema: roki-profile/1
+id: rxwj-w76g2
+name: 洗碗机 W76A-G2
+match:
+  dc: RXWJ
+  dt:
+  - W76G2
+extends: dishwasher
+sensors:
+  work_status:
+    keys:
+    - powerState
+    type: int
+    name: 工作状态
+    map:
+      0: 关机或待机
+      2: 运行中
+      3: 暂停中
+      4: 洗涤完成
+    icon: mdi:dishwasher
+  remaining_time:
+    keys:
+    - workRemainSeconds
+    type: int
+    name: 剩余时间
+    unit: min
+    device_class: duration
+    icon: mdi:timer-sand
+  work_mode:
+    keys:
+    - workMode
+    type: int
+    name: 程序与阶段
+    icon: mdi:silverware-clean
+    map:
+      0: 无程序
+      1: 强力洗
+      4: 快速洗
+      25: 开门换气
+      27: UV储存·换气阶段
+      28: 洗后循环（28）
+  fan_status:
+    keys:
+    - fanSwitch
+    type: int
+    name: 风机状态
+    icon: mdi:fan
+    map:
+      0: 关闭
+      1: 运行中
+  selected_extra:
+    keys:
+    - additionalFunction
+    type: str
+    name: 附加项记录
+    map:
+      '[0]': 未标记
+      '[14]': UV储存（选项）
+  door_lock_code:
+    keys:
+    - doorLockState
+    type: int
+    name: 门锁原值
+    entity_category: diagnostic
+  water_temp_code:
+    keys:
+    - currentWaterTemp
+    type: int
+    name: 水温原值
+    entity_category: diagnostic
+binary_sensors:
+  door:
+    keys: [doorLockState]
+    on_values: [1, "1"]
+    device_class: door
+  # Standby can clear this alarm. An inactive alarm does not measure fill level.
+  lack_rinse:
+    keys: [lackRinseState]
+    on_values: [1, "1"]
+    device_class: problem
+    entity_category: diagnostic

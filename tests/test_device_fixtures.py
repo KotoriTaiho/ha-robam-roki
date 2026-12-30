@@ -1,3 +1,4 @@
+# Modified in the W76A-G2 fork for synthetic device and status tests.
 """Regression fixtures for real-device property payloads.
 
 A fixture whose source is ``user`` is a capture from real hardware: the R8229
@@ -36,7 +37,7 @@ FIXTURES = sorted(FIXTURE_DIR.glob("*.json"))
 REAL_DEVICE_FIXTURES = {"RYYJ-R8229", "RZKY-98AD3"}
 
 #: Synthetic fixtures for categories that have no capture yet.
-HAND_FIXTURES = {"RRQZ", "RXWJ", "RJSQ", "RZQL"}
+HAND_FIXTURES = {"RRQZ", "RXWJ", "RJSQ", "RZQL", "RXWJ-W76G2"}
 
 #: Every source a fixture may declare (see CONTRIBUTING.md, maintainer chapter).
 FIXTURE_SOURCES = {"user", "bundle", "auto", "hand"}
@@ -86,6 +87,57 @@ def _entity_values(driver: Any, properties: dict[str, Any]) -> dict[str, Any]:
 
 def test_the_fixture_list_is_the_reviewed_real_device_set() -> None:
     assert _stems_with_source("user") == REAL_DEVICE_FIXTURES
+
+
+@pytest.mark.parametrize(
+    "power,mode,remaining,fan,status,phase",
+    [
+        (2, 4, 35, 0, "运行中", "快速洗"),
+        (4, 4, 0, 0, "洗涤完成", "快速洗"),
+        (0, 0, 0, 0, "关机或待机", "无程序"),
+        (2, 28, 60, 0, "运行中", "洗后循环（28）"),
+        (3, 27, 57, 0, "暂停中", "UV储存·换气阶段"),
+        (2, 27, 55, 1, "运行中", "UV储存·换气阶段"),
+        (2, 25, 10, 1, "运行中", "开门换气"),
+    ],
+)
+def test_w76g2_phase_and_status_are_independent(
+    power, mode, remaining, fan, status, phase
+) -> None:
+    device = {"guid": "FIXTUREDEVICE0001", "dc": "RXWJ", "dt": "W76G2"}
+    props = {
+        "powerState": power, "workMode": mode, "workRemainSeconds": remaining,
+        "fanSwitch": fan, "additionalFunction": [14] if mode == 28 else [0],
+    }
+    driver = get_driver_for_device(_FakeCoordinator(device["guid"], props), device)
+    values = _entity_values(driver, props)
+    assert values["work_status"] == status
+    assert values["work_mode"] == phase
+    assert values["remaining_time"] == remaining
+    assert values["fan_status"] == ("运行中" if fan else "关闭")
+    assert not driver.commands()
+
+
+@pytest.mark.parametrize("lock,expected", [(0, False), (1, True), (None, None)])
+def test_w76g2_manual_door_state(lock, expected) -> None:
+    device = {"guid": "FIXTUREDEVICE0001", "dc": "RXWJ", "dt": "W76G2"}
+    props = {"automaticDoorState": 0}
+    if lock is not None:
+        props["doorLockState"] = lock
+    driver = get_driver_for_device(_FakeCoordinator(device["guid"], props), device)
+    assert _entity_values(driver, props)["door"] is expected
+
+
+@pytest.mark.parametrize(
+    "power,rinse,expected", [(2, 1, True), (0, 0, False), (2, "1", True), (2, None, None)]
+)
+def test_w76g2_rinse_alert_is_reported_not_latched(power, rinse, expected) -> None:
+    device = {"guid": "FIXTUREDEVICE0001", "dc": "RXWJ", "dt": "W76G2"}
+    props = {"powerState": power, "rinseAgentLevel": 4}
+    if rinse is not None:
+        props["lackRinseState"] = rinse
+    driver = get_driver_for_device(_FakeCoordinator(device["guid"], props), device)
+    assert _entity_values(driver, props)["lack_rinse"] is expected
 
 
 def test_the_hand_written_fixtures_say_they_are_not_captures() -> None:

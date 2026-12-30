@@ -1,5 +1,10 @@
 # ROBAM / ROKI 老板电器 Home Assistant 集成
 
+> **W76A-G2 个人维护分支 · 1.11.0**
+>
+> 本分支在上游 0.5.0 基础上增加单台老板 W76A-G2 洗碗机控制、用量记录和独立面板。
+> 安装前请阅读 [适用范围、安装与回退](docs/w76g2.md)。下方徽章、版本和通用说明沿用上游，洗碗机的控制范围以分支文档为准。
+
 [![Validate & Test](https://github.com/darkaccount/ha-robam-roki/actions/workflows/validate.yml/badge.svg)](https://github.com/darkaccount/ha-robam-roki/actions/workflows/validate.yml)
 
 把老板电器（ROBAM / ROKI）账号下的智能厨电接进 Home Assistant。走云端 REST / MQTT 双通道，状态秒级同步；油烟机可完整控制，其它品类先只读接入，再按设备逐个用「学习模式」补上控制。

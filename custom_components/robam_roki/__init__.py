@@ -1,3 +1,4 @@
+# Modified in the W76A-G2 fork for dishwasher support (1.11.0).
 """Set up the ROBAM / ROKI cloud integration."""
 
 from __future__ import annotations
@@ -184,8 +185,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: RokiConfigEntry) -> bool
         _LOGGER.debug("repairs: could not refresh issues: %s", err)
 
     await coordinator.async_config_entry_first_refresh()
-    coordinator.async_start_push()
+    # 这里只筛选洗碗机类别，具体型号由机型注册表精确匹配。
+    if any(device.get("dc") == "RXWJ" for device in devices):
+        from .w76g2_control import setup
 
+        await setup(hass, entry, coordinator)
+
+    # 先固定洗碗机的通信实现，避免首轮订阅、轮询和选择通道并发。
+    coordinator.async_start_push()
     entry.runtime_data = RokiRuntimeData(
         client=client,
         coordinator=coordinator,
@@ -214,6 +221,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: RokiConfigEntry) -> boo
     )
     if unload_ok and hasattr(entry, "runtime_data") and entry.runtime_data:
         await entry.runtime_data.coordinator.async_stop_push()
+        panel = getattr(entry.runtime_data.coordinator, "w76g2_panel", None)
+        if panel and getattr(panel, "stats", None):
+            await panel.stats.flush()
     return unload_ok
 
 

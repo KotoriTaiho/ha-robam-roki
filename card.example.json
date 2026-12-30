@@ -1,0 +1,26 @@
+{
+  "type": "custom:w76g2-panel",
+  "entities": {
+    "powerState": "sensor.example_w76g2_power_state",
+    "workMode": "sensor.example_w76g2_work_mode",
+    "workRemainSeconds": "sensor.example_w76g2_work_remain_seconds",
+    "doorLockState": "sensor.example_w76g2_door_lock_state",
+    "childLockState": "sensor.example_w76g2_child_lock_state",
+    "alarm": "sensor.example_w76g2_alarm",
+    "reservationSwitch": "sensor.example_w76g2_reservation_switch",
+    "automaticDoorState": "sensor.example_w76g2_automatic_door_state",
+    "fanSwitch": "sensor.example_w76g2_fan_switch",
+    "lackRinseState": "sensor.example_w76g2_lack_rinse_state",
+    "lackSaltState": "sensor.example_w76g2_lack_salt_state",
+    "dishwashingLiquidState": "sensor.example_w76g2_dishwashing_liquid_state",
+    "rinseAgentLevel": "sensor.example_w76g2_rinse_agent_level",
+    "saltFlushingLevel": "sensor.example_w76g2_salt_flushing_level",
+    "automaticReleaseSwitch": "sensor.example_w76g2_automatic_release_switch",
+    "reservationRemainingTime": "sensor.example_w76g2_reservation_remaining_time",
+    "reservationSettingTime": "sensor.example_w76g2_reservation_setting_time",
+    "additionalFunction": "sensor.example_w76g2_additional_function",
+    "workProgressState": "sensor.example_w76g2_work_progress_state",
+    "automaticVentilationSwitch": "sensor.example_w76g2_automatic_ventilation_switch",
+    "currentWaterTemp": "sensor.example_w76g2_current_water_temp"
+  }
+}

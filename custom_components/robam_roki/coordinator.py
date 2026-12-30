@@ -1,3 +1,4 @@
+# Modified in the W76A-G2 fork for dishwasher support (1.11.0).
 """Data coordinator for the ROBAM / ROKI integration."""
 
 from __future__ import annotations
@@ -345,9 +346,15 @@ class RokiCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 "云端状态码": self._cloud_online.get(device_id),
             }
         last_seen = self._last_seen.get(device_id)
+        panel = getattr(self, "w76g2_panel", None)
+        g2 = panel is not None and device_id == panel.g
+        # A G2 can broadcast every 2 seconds. Keep the exact timestamp in
+        # memory for expiry, and expose it only when the device goes quiet.
+        if g2 and self.online_state(device_id):
+            last_seen = None
         return {
             "通道": "mqtt",
-            "判定": f"超过 {OFFLINE_AFTER_POLLS} 轮未应答",
+            "判定": ("设备状态或心跳超时判定" if g2 else f"超过 {OFFLINE_AFTER_POLLS} 轮未应答"),
             "最近上报": (
                 datetime.fromtimestamp(last_seen).isoformat()
                 if last_seen
@@ -1260,9 +1267,8 @@ class RokiCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 if not self.client.user_id:
                     await self.client.async_get_user()
 
-                mqtt = RokiMqttClient(
-                    app_guid, on_message=self._handle_mqtt_message
-                )
+                client_type = getattr(self, "w76g2_client_type", RokiMqttClient)
+                mqtt = client_type(app_guid, on_message=self._handle_mqtt_message)
                 topics = {topic_for(guid) for guid in self.mqtt_device_ids}
                 topics.update(
                     topic_for(guid, broadcast=True)
@@ -1305,6 +1311,9 @@ class RokiCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
     async def _async_mqtt_poll(self, mqtt: RokiMqttClient) -> None:
         """Ask every MQTT hood for its current state (command 130)."""
         for guid in self.mqtt_device_ids:
+            panel = getattr(self, "w76g2_panel", None)
+            if panel and guid == panel.g:
+                continue
             payload = encode_fan_command(mqtt.app_guid, CMD_FAN_POLL)
             try:
                 await mqtt.async_publish(topic_for(guid), payload)
@@ -1313,6 +1322,11 @@ class RokiCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
 
     def _handle_mqtt_message(self, topic: str, payload: bytes) -> None:
         self._record_learn_frame(topic, payload)
+        panel = getattr(self, "w76g2_panel", None)
+        if panel and payload[:17] == panel.g.encode("ascii"):
+            if panel.receive(topic, payload):
+                self._state("_last_seen")[panel.g] = time.time()
+            return
         decoded = decode_fan_message(payload)
         if decoded is None:
             return

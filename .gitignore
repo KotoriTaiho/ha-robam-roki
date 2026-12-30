@@ -15,3 +15,14 @@ pytest-of-*/
 
 # Local evidence (frames/logs) kept out of the repo
 tmp/
+
+# W76A-G2 private configuration, captures and browser test output
+/card.json
+/.storage/
+/sessions/
+/backups/
+*.pcap
+*.pcapng
+/tests/frontend/*.png
+node_modules/
+/.pytest-profile-tmp/

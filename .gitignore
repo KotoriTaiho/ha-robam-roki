@@ -26,3 +26,4 @@ tmp/
 /tests/frontend/*.png
 node_modules/
 /.pytest-profile-tmp/
+/dist/

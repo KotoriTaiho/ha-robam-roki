@@ -31,7 +31,8 @@ class MQTTTransport:
             return False
         cmd = p[17]
         wait = self.pending
-        waiting = wait and wait[0] == cmd and not wait[1].done()
+        matching = wait is not None and wait[0] == cmd
+        waiting = matching and not wait[1].done()
         try:
             kind, value = self.codec.decode(channel.profile, cmd, p[18:], broadcast)
         except ValueError as err:
@@ -42,7 +43,8 @@ class MQTTTransport:
             return value is True
         if kind == "status":
             received = time.monotonic()
-            if channel.notify(kind, value, wait is not None) and waiting:
+            # 只合并查询对应的状态。等待写入回执时收到的主动上报不能被延迟。
+            if channel.notify(kind, value, matching) and waiting:
                 self._received = received
                 wait[1].set_result(value)
             return True

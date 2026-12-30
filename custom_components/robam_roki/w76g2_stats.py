@@ -40,13 +40,13 @@ class Passive:
         if token is not None:
             self.ingest("refusal", token)
 
-    def ingest(self, kind, data):
+    def ingest(self, kind, data, *, publish=True):
         if self.panel.closed:
             return
         try:
             now = int(time.time())
             tracker = self.tracker
-            before = self.live()
+            before = self.live() if publish else None
             previous_row = tracker.rows[-1] if tracker.rows else None
             last = dict(tracker.latest)
             if kind == "event":
@@ -77,7 +77,7 @@ class Passive:
                     self.store.async_delay_save(tracker.dump, 2)
                 tracker.dirty = False
                 tracker.persisted = now
-            if self.live() != before:
+            if publish and self.live() != before:
                 self.panel.publish_state()
             if last != tracker.latest:
                 for refresh in tuple(self.listeners):

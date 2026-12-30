@@ -148,7 +148,7 @@ async def test_expired_start_does_not_block_power_off(rig):
 async def test_blocked_stop_restores_statistics(rig):
     p = rig.panel
     restored = []
-    p.stats = NS(begin_stop=lambda: 42, reject_stop=restored.append, live=dict, ingest=lambda *a: None)
+    p.stats = NS(begin_stop=lambda: 42, reject_stop=restored.append, live=dict, ingest=lambda *a, **kw: None)
     rig.reply = body(2, 1)
     rig.clock.wait = 5
     with pytest.raises(ValueError, match="过期"):

@@ -423,7 +423,7 @@ class Control:
             friendly_name=self.profile.MODEL + " 控制面板",
             icon="mdi:dishwasher",
             session=self.session,
-            version="1.11.0",
+            version="1.12.0",
             cycle_minutes=dict(self.learned),
             **self.menu,
             history_count=len(self.records),
@@ -454,14 +454,15 @@ class Control:
         if self.closed:
             return False
         if kind == "status":
-            if self.power_target is not None:
-                if value["power"] in (0, 1) and value["power"] != self.power_target:
-                    return False
-                if not pending:
-                    self.cancel_power_sync()
-                    self.apply_report(value)
+            target = self.power_target
+            if target is not None and value["power"] in (0, 1) and value["power"] != target:
+                return False
+            # 回读和电源推送由 apply_report 一次发布阶段与读数。普通推送仍即时通知。
             if self.stats:
-                self.stats.ingest("mqtt", value)
+                self.stats.ingest("mqtt", value, publish=not pending and target is None)
+            if target is not None and not pending:
+                self.cancel_power_sync()
+                self.apply_report(value)
         else:
             self.interrupt += 1
             if kind == "power":
@@ -494,20 +495,24 @@ class Control:
         self.publish_state()
 
     async def _sync_power(self):
+        reading = False
         try:
             await asyncio.sleep(self.profile.TIMING.power_settle)
             if self.closed or self.c.learn_active() or self.lock.locked():
                 return
             async with self.lock, asyncio.timeout(self.profile.TIMING.power_timeout):
-                self.publish_state()
+                reading = True  # 电源事件已经发布 busy，取得锁时无需重复发布。
                 await self.exchange("read")
         except (OSError, TimeoutError, ValueError):
             # 不补发，继续使用协调器的常规状态。
             pass
         finally:
-            if self._power_task is asyncio.current_task():
+            current = self._power_task is asyncio.current_task()
+            if current:
                 self._power_task = self.power_target = None
-            self.publish_state()
+            # 推送若在等待写锁时抢先到达，仍需在释放控制锁后恢复 idle。
+            if current or (reading and self.power_target is None):
+                self.publish_state()
 
     def apply_report(self, v):
         validate_status(v)

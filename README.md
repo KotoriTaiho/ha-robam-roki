@@ -1,6 +1,6 @@
 # ROBAM / ROKI 老板电器 Home Assistant 集成
 
-> **W76A-G2 个人维护分支 · 1.13.1**
+> **W76A-G2 个人维护分支 · 1.14.0**
 >
 > [中文更新日志与卡片预览](CHANGELOG.md) · [安装与回退指南](docs/w76g2.md)
 >

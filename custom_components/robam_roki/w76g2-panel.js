@@ -1,6 +1,6 @@
 /* UI · 洗碗机共用布局。保留旧卡片名、实体和服务，程序选择仅暂存于浏览器。 */
 (()=>{
-const version='1.13.1';
+const version='1.14.0';
 const stateId="sensor.w76g2_panel";
 // levels 描述可读档位，只有 level_limits 明确列出的项目才允许写入。
 function compatibleMenu(a){

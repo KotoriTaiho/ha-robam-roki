@@ -1,3 +1,4 @@
+# Modified in the W76A-G2 fork for concurrent session renewal (1.14.0).
 """Async client for the ROBAM / ROKI (老板电器) cloud API.
 
 The official Android app talks to ``api.myroki.com`` through an OkHttp stack
@@ -250,6 +251,8 @@ class RokiClient:
         self.app_guid: str | None = None
 
         self._relogin_lock = asyncio.Lock()
+        self._login_generation = 0
+        self._login_failure: type[RokiError] | None = None
 
     # -- token handling ---------------------------------------------------
 
@@ -287,19 +290,28 @@ class RokiClient:
         self.app_guid = app_guid
 
     async def async_ensure_token(self) -> None:
-        if self.token_valid:
-            return
-        async with self._relogin_lock:
-            if self.token_valid:
-                return
-            if not self.phone or not self.password:
-                raise RokiAuthError("No credentials available for re-login")
-            await self.async_login()
+        if not self.token_valid:
+            await self.async_force_relogin()
 
     async def async_force_relogin(self) -> None:
         """Log in again even if the local token still looks valid."""
+        await self._renew(self._login_generation)
+
+    async def _renew(self, generation: int) -> None:
+        """同一批请求共享续期结果。只记录错误类别，下一批仍可重试。"""
         async with self._relogin_lock:
-            await self.async_login()
+            if generation != self._login_generation:
+                if self._login_failure:
+                    raise self._login_failure("Concurrent session renewal failed")
+                return
+            try:
+                await self.async_login()
+            except RokiError as err:
+                self._login_failure = type(err)
+                self._login_generation += 1
+                raise
+            self._login_failure = None
+            self._login_generation += 1
 
     # -- low level transport ---------------------------------------------
 
@@ -326,8 +338,10 @@ class RokiClient:
         _retry: bool = True,
     ) -> Any:
         method = method.upper()
-        if authenticated:
+        # 登录中的资料查询、绑定及重试直接使用新令牌，不能再次进入续期锁。
+        if authenticated and _retry:
             await self.async_ensure_token()
+        generation = self._login_generation
 
         secret_hex = rsa_secret_hex()
         timestamp = str(int(time.time() * 1000))
@@ -395,8 +409,7 @@ class RokiClient:
                 return payload
         except RokiAuthError:
             if authenticated and _retry and self.phone and self.password:
-                async with self._relogin_lock:
-                    await self.async_login()
+                await self._renew(generation)
                 return await self._request(
                     method,
                     path,
@@ -497,16 +510,16 @@ class RokiClient:
 
         if not self.user_id:
             try:
-                await self.async_get_user()
+                await self.async_get_user(_retry=False)
             except RokiError:
-                _LOGGER.debug("Could not fetch user profile after login", exc_info=True)
-        await self.async_bind_app_guid()
+                _LOGGER.debug("Could not fetch user profile after login")
+        await self.async_bind_app_guid(_retry=False)
 
         return dict(data)
 
-    async def async_get_user(self) -> dict[str, Any]:
+    async def async_get_user(self, *, _retry: bool = True) -> dict[str, Any]:
         """Fetch the logged in user (``getOauth`` + ``getUser2``)."""
-        payload = await self._request("GET", "/rest/ums/api/user/get/oauth")
+        payload = await self._request("GET", "/rest/ums/api/user/get/oauth", _retry=_retry)
         data = self._check(payload)
         user = data.get("user") if isinstance(data.get("user"), Mapping) else data
         user_id = user.get("id") if isinstance(user, Mapping) else None
@@ -516,13 +529,13 @@ class RokiClient:
         self.user_id = str(user_id)
         try:
             detail = await self._request(
-                "POST", "/rest/ums/api/user/get", body={"userId": self.user_id}
+                "POST", "/rest/ums/api/user/get", body={"userId": self.user_id}, _retry=_retry
             )
             detail_data = self._check(detail)
             if isinstance(detail_data.get("user"), Mapping):
                 return dict(detail_data["user"])
         except RokiError:
-            _LOGGER.debug("getUser2 failed, using getOauth profile", exc_info=True)
+            _LOGGER.debug("getUser2 failed, using getOauth profile")
         return dict(user)
 
     # -- app guid (used as SSE connectId) ---------------------------------
@@ -547,14 +560,14 @@ class RokiClient:
             if isinstance(payload, Mapping) and payload.get("appGuid"):
                 self.app_guid = str(payload["appGuid"])
         except RokiError:
-            _LOGGER.debug("Could not obtain app guid", exc_info=True)
+            _LOGGER.debug("Could not obtain app guid")
         if not self.app_guid:
             # 17 characters, RKDRD + 12: the same shape the cloud returns and
             # the MQTT username/HMAC expect.
             self.app_guid = "RKDRD" + uuid.uuid4().hex[:12]
         return self.app_guid
 
-    async def async_bind_app_guid(self) -> None:
+    async def async_bind_app_guid(self, *, _retry: bool = True) -> None:
         """Associate this app instance with the account.
 
         The Android client posts ``{appGuid, userId}`` to
@@ -570,9 +583,10 @@ class RokiClient:
                 "POST",
                 "/rest/api/app/user/bind",
                 body={"appGuid": guid, "userId": self.user_id},
+                _retry=_retry,
             )
         except RokiError:
-            _LOGGER.debug("bindAppGuidAndUser failed", exc_info=True)
+            _LOGGER.debug("bindAppGuidAndUser failed")
 
     # -- devices ----------------------------------------------------------
 
@@ -692,7 +706,7 @@ class RokiClient:
                 return await self.async_set_properties(device_id, {key: value})
             except RokiApiError as err:
                 last_error = err
-                _LOGGER.debug("Writing %s failed: %s", key, err)
+                _LOGGER.debug("Writing %s failed: %s", key, type(err).__name__)
         if last_error:
             raise last_error
         raise RokiApiError("Light control failed")
@@ -773,7 +787,7 @@ class RokiClient:
         try:
             parsed = json.loads(payload)
         except json.JSONDecodeError:
-            _LOGGER.debug("Ignoring non JSON SSE payload: %s", payload[:200])
+            _LOGGER.debug("Ignoring non JSON SSE payload")
             return None
         if not isinstance(parsed, Mapping):
             return None

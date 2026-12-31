@@ -2,13 +2,14 @@
 
 import asyncio
 import json
+import logging
 import time
 from types import SimpleNamespace
 
 import pytest
 
 from test_learn_mode import (
-    APP_GUID, GUID, api,
+    APP_GUID, GUID, OTHER_GUID, _make_coordinator, api, coordinator_module as coord,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -136,3 +137,47 @@ async def test_cancelled_renewal_allows_next_call(cloud):
         await task
     await asyncio.wait_for(client.async_ensure_token(), 0.5)
     assert client.token_valid and calls.count(("token", None)) == 2
+
+
+@pytest.mark.parametrize("first, second, failure", [
+    (api.RokiAuthError, api.RokiApiError, coord.UpdateFailed),
+    (api.RokiApiError, api.RokiApiError, coord.UpdateFailed),
+    (api.RokiAuthError, api.RokiAuthError, coord.ConfigEntryAuthFailed),
+    (api.RokiApiError, None, None),
+])
+async def test_poll_failure_classification_and_privacy(caplog, first, second, failure):
+    caplog.set_level(logging.DEBUG, logger=coord.__name__)
+    c = _make_coordinator({GUID: {"old": 1}, OTHER_GUID: {"old": 2}})
+
+    async def read(guid):
+        error = first if guid == GUID else second
+        if error:
+            raise error("private server message")
+        return {"new": 1}
+
+    c.client.async_get_properties = read
+    c._persist_session = lambda: None
+    if failure:
+        with pytest.raises(failure) as caught:
+            await c._async_update_data()
+        assert "private server message" not in str(caught.value)
+    else:
+        assert await c._async_update_data() == {GUID: {"old": 1}, OTHER_GUID: {"new": 1}}
+        await c.hass.drain()
+    assert not any(key in caplog.text for key in (GUID, OTHER_GUID, "private server message"))
+
+
+async def test_mqtt_poll_and_rejection_logs_mask_ids(caplog):
+    caplog.set_level(logging.DEBUG, logger=coord.__name__)
+    c = _make_coordinator()
+    c._last_seen = {}
+
+    async def fail(topic, payload):
+        raise coord.RokiMqttError("private server message")
+
+    c._mqtt.async_publish = fail
+    await c._async_mqtt_poll(c._mqtt)
+    c._handle_mqtt_message(coord.topic_for(GUID), GUID.encode() + bytes([145, 1]))
+    assert "Polling" in caplog.text and "refused (rc=1)" in caplog.text
+    assert coord.mask_guid(GUID) in caplog.text
+    assert not any(key in caplog.text for key in (GUID, OTHER_GUID, "private server message"))

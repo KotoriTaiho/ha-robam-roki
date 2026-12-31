@@ -1,4 +1,4 @@
-# Modified in the W76A-G2 fork for dishwasher support (1.11.0).
+# Modified in the W76A-G2 fork for dishwasher support and cloud polling (1.14.0).
 """Data coordinator for the ROBAM / ROKI integration."""
 
 from __future__ import annotations
@@ -65,6 +65,7 @@ from .mqtt import (
     encode_fan_command,
     topic_for,
 )
+from .redact import mask_guid
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -373,14 +374,14 @@ class RokiCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
 
         data: dict[str, dict[str, Any]] = dict(self.data or {})
         auth_errors = 0
-        other_errors: list[Exception] = []
+        other_errors = 0
 
         for guid, result in zip(self.device_ids, results, strict=True):
             if isinstance(result, RokiAuthError):
                 auth_errors += 1
             elif isinstance(result, Exception):
-                other_errors.append(result)
-                _LOGGER.debug("Property query for %s failed: %s", guid, result)
+                other_errors += 1
+                _LOGGER.debug("Property query for %s failed: %s", mask_guid(guid), type(result).__name__)
             else:
                 data[guid] = result
                 if self.is_rest_device(guid):
@@ -389,8 +390,8 @@ class RokiCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
 
         if self.device_ids and auth_errors == len(self.device_ids):
             raise ConfigEntryAuthFailed("ROKI session expired")
-        if self.device_ids and len(other_errors) == len(self.device_ids):
-            raise UpdateFailed(f"Could not reach the ROKI cloud: {other_errors[0]}")
+        if other_errors and auth_errors + other_errors == len(self.device_ids):
+            raise UpdateFailed("All ROKI property queries failed")
 
         self._persist_session()
         self.hass.async_create_task(self._async_refresh_online_state())
@@ -409,7 +410,7 @@ class RokiCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         try:
             states = await self.client.async_get_online_state(rest_ids)
         except RokiError as err:
-            _LOGGER.debug("Online state query failed: %s", err)
+            _LOGGER.debug("Online state query failed: %s", type(err).__name__)
             return
         for device_id, status in states.items():
             self._cloud_online[device_id] = status
@@ -582,7 +583,7 @@ class RokiCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         try:
             await self._async_write_level(device_id, level)
         except RokiError as err:
-            _LOGGER.debug("gear re-assert for %s failed: %s", device_id, err)
+            _LOGGER.debug("gear re-assert for %s failed: %s", mask_guid(device_id), type(err).__name__)
 
     async def async_set_light(self, device_id: str, on: bool) -> None:
         """Thin wrapper kept for callers that predate the executor."""
@@ -768,7 +769,7 @@ class RokiCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             await self.async_set_power(device_id, False)
         except RokiError as err:
             _LOGGER.warning(
-                "countdown auto-off for %s failed: %s", device_id, err
+                "countdown auto-off for %s failed: %s", mask_guid(device_id), type(err).__name__
             )
 
     def observe_report(
@@ -1233,7 +1234,7 @@ class RokiCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 raise
             except RokiAuthError as err:
                 self._sse_connected = False
-                _LOGGER.debug("SSE auth error: %s", err)
+                _LOGGER.debug("SSE auth error: %s", type(err).__name__)
                 try:
                     await self.client.async_force_relogin()
                 except RokiError:
@@ -1241,7 +1242,7 @@ class RokiCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 await asyncio.sleep(30)
             except Exception as err:  # noqa: BLE001 - keep the stream alive
                 self._sse_connected = False
-                _LOGGER.debug("SSE disconnected: %s", err)
+                _LOGGER.debug("SSE disconnected: %s", type(err).__name__)
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, 120)
 
@@ -1283,7 +1284,7 @@ class RokiCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 self._mqtt = mqtt
                 self._mqtt_connected = True
                 backoff = 5
-                _LOGGER.debug("ROKI MQTT connected as %s", app_guid)
+                _LOGGER.debug("ROKI MQTT connected as %s", mask_guid(app_guid))
 
                 # The hood does not broadcast its state: the app asks for it
                 # with command 130 (AbsFan.onPolling) and the device answers
@@ -1296,7 +1297,7 @@ class RokiCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             except asyncio.CancelledError:
                 raise
             except Exception as err:  # noqa: BLE001 - keep retrying
-                _LOGGER.debug("ROKI MQTT setup failed: %s", err)
+                _LOGGER.debug("ROKI MQTT setup failed: %s", type(err).__name__)
             finally:
                 self._mqtt_connected = False
                 if self._mqtt is not None:
@@ -1318,7 +1319,7 @@ class RokiCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             try:
                 await mqtt.async_publish(topic_for(guid), payload)
             except RokiMqttError as err:
-                _LOGGER.debug("Polling %s over MQTT failed: %s", guid, err)
+                _LOGGER.debug("Polling %s over MQTT failed: %s", mask_guid(guid), type(err).__name__)
 
     def _handle_mqtt_message(self, topic: str, payload: bytes) -> None:
         self._record_learn_frame(topic, payload)
@@ -1342,7 +1343,7 @@ class RokiCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 _LOGGER.warning(
                     "ROKI MQTT command %s on %s was refused (rc=%s)",
                     command,
-                    device_id,
+                    mask_guid(device_id),
                     rc,
                 )
             return

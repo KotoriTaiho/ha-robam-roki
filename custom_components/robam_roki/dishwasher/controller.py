@@ -447,7 +447,7 @@ class Control:
             friendly_name=self.profile.MODEL + " 控制面板",
             icon="mdi:dishwasher",
             session=self.session,
-            version="1.14.0",
+            version="1.14.1",
             readings=self.readings,
             cycle_minutes=dict(self.learned),
             **self.menu,

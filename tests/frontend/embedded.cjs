@@ -69,7 +69,13 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('assert')
    page.remove();
    for(const [layout,name] of [['compact','紧凑'],['standard','标准'],['detail','详情']]){
     const card=document.createElement('w76g2-panel');
-    card.setConfig({layout});card.style.height=(card.getGridOptions().rows*64-8)+'px';
+    card.setConfig({layout});
+    // HA sections view assigns its own layout after card setup.
+    card.layout='grid';
+    const rows=card.getGridOptions().rows;
+    card.setConfig({layout});
+    if(card.layout!=='grid')throw Error('Card must preserve HA layout');
+    card.style.height=(rows*64-8)+'px';
     const h=document.createElement('h3');h.textContent=name;
     document.body.append(h,card);cards.push(card);
     card.hass={...page.h,states:{'sensor.w76g2_panel':{state:'idle',attributes:{...cfg,readings:{...ready,powerState:2,workMode:4,workProgressState:1,workRemainSeconds:18,currentWaterTemp:401},wash:{power:2,mode:4,progress:1,phase:'漂洗中'}}}}};

@@ -1,6 +1,6 @@
 /* UI · 洗碗机共用布局。保留旧卡片名、实体和服务，程序选择仅暂存于浏览器。 */
 (()=>{
-const version='1.13.0';
+const version='1.13.1';
 const stateId="sensor.w76g2_panel";
 // levels 描述可读档位，只有 level_limits 明确列出的项目才允许写入。
 function compatibleMenu(a){
@@ -74,12 +74,13 @@ class WPanel extends HTMLElement {
  setConfig(c){
   this.cfg=c;this.watched=Object.values(c.entities||{});this.inputs=null;
   if(!this.initialized)this.make();
-  this.layout=layoutOf(c);
-  this.$('open').className=this.layout;
+  // HA 分区视图会设置组件的 layout 属性，卡片自己的预设需单独保存。
+  this.cardLayout=layoutOf(c);
+  this.$('open').className=this.cardLayout;
   this.$('more').hidden=!c.entities;
   this.draw()
  }
- getCardSize(){return layouts[this.layout||'standard'][2]}
+ getCardSize(){return layouts[this.cardLayout||'standard'][2]}
  getGridOptions(){const rows=this.getCardSize();return {columns:12,rows,min_columns:6,min_rows:rows}}
  set hass(h){
   this.h=h;
@@ -452,11 +453,11 @@ class WPanel extends HTMLElement {
   const bookingDetail=(names[mode]||'请查看设备')+(extra&&extras[extra]?' ＋ '+extras[extra]:'')+(remaining>0?' · 预约剩余 '+remaining+' 分钟':'');
   const summary=!connected?'暂不可用':this.lowLiquid?'缺洗碗液 · '+(reserved?'预约中':run?title+' · '+now:title):
     reserved?booked+' · '+bookingDetail:run?title+' · '+now:off&&!fanIdle?'关机或待机 · 点击打开面板':title;
-  const brief=this.layout==='detail'&&connected&&!this.lowLiquid?(reserved?booked:title):
-    this.layout==='compact'&&connected&&!reserved&&!this.lowLiquid?
+  const brief=this.cardLayout==='detail'&&connected&&!this.lowLiquid?(reserved?booked:title):
+    this.cardLayout==='compact'&&connected&&!reserved&&!this.lowLiquid?
     (run?title+(left!=null&&left<1440?' · '+left+' 分钟':''):title):summary;
   if(q('summary').textContent!==brief)q('summary').textContent=brief;
-  if(this.layout==='detail'){
+  if(this.cardLayout==='detail'){
    const supply=(n,low)=>n===1?low:n===0?'未报警':'未知';
    const facts=run||reserved?
     [['程序',names[mode]||'未知'],[reserved?'预约剩余':'剩余时间',reserved?(countdown?remaining+' 分钟':'—'):(left!=null&&left<1440?left+' 分钟':'—')],['水温',washing&&!reserved?degrees(temp):'—']]:

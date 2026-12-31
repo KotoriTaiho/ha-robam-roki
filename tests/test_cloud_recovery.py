@@ -5,6 +5,7 @@ import json
 import logging
 import time
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -32,6 +33,10 @@ class Reply:
 
 @pytest.fixture
 def cloud(monkeypatch):
+    return fake_cloud(monkeypatch, api)
+
+
+def fake_cloud(monkeypatch, api):
     for key in ("rsa_secret_hex", "_signature", "encrypt_payload"):
         monkeypatch.setattr(api, key, lambda *args: "stub")
     monkeypatch.setattr(api, "decrypt_payload", json.loads)
@@ -52,6 +57,95 @@ def cloud(monkeypatch):
     client = api.RokiClient(SimpleNamespace(request=request), "fixture", "fixture")
     client.restore(access_token="old", expires_at=time.time() + 3600, user_id="123", app_guid=APP_GUID)
     return client, replies, calls
+
+
+@pytest.mark.parametrize("case", ["new", "restored", "expired", "offline", "denied", "poll_denied"])
+async def test_entry_startup_and_recovery(monkeypatch, case):
+    from custom_components import robam_roki as app
+    from custom_components.robam_roki import w76g2_control
+
+    client, replies, calls = fake_cloud(monkeypatch, app.api)
+    device = dict(guid=GUID, dt="W76G2", dc="RXWJ", deviceSource=0)
+    replies["get"] = (200, {"data": [device]})
+    replies["latest"] = (200, {"data": {"powerState": 0}})
+    data = {app.CONF_PHONE: "fixture", app.CONF_PASSWORD: "fixture", app.CONF_APP_GUID: APP_GUID}
+    if case != "new":
+        data.update({app.CONF_DEVICES: [device], app.CONF_USER_ID: "123",
+                     app.CONF_ACCESS_TOKEN: "cached", app.CONF_TOKEN_EXPIRES_AT: time.time() + 60})
+    if case in ("expired", "offline", "denied"):
+        data[app.CONF_TOKEN_EXPIRES_AT] = 0
+    entry = SimpleNamespace(data=data, options={}, entry_id="test", title="fixture",
+                            async_on_unload=Mock(), add_update_listener=Mock())
+    entries = SimpleNamespace(async_forward_entry_setups=AsyncMock(),
+                              async_update_entry=lambda e, data: setattr(e, "data", data))
+    hass = SimpleNamespace(config_entries=entries, async_add_executor_job=AsyncMock(return_value=[]),
+                           async_create_task=asyncio.create_task, config=SimpleNamespace(path=lambda *a: "."))
+    monkeypatch.setattr(app, "async_get_clientsession", lambda _: client._session)
+    setup, push = AsyncMock(), Mock()
+    monkeypatch.setattr(w76g2_control, "setup", setup)
+    monkeypatch.setattr(app.RokiCoordinator, "async_start_push", push)
+
+    async def first_refresh(c):
+        c.hass = hass
+        c.data = await c._async_update_data()
+
+    monkeypatch.setattr(app.RokiCoordinator, "async_config_entry_first_refresh", first_refresh, raising=False)
+    if case in ("offline", "denied", "poll_denied"):
+        route = "latest" if case == "poll_denied" else "token"
+        original = replies[route]
+        replies[route] = (503 if case == "offline" else 401, {})
+        with pytest.raises(app.ConfigEntryNotReady if case == "offline" else app.ConfigEntryAuthFailed):
+            await app.async_setup_entry(hass, entry)
+        setup.assert_not_awaited()
+        push.assert_not_called()
+        entries.async_forward_entry_setups.assert_not_awaited()
+        replies[route] = original
+        calls.clear()
+
+    assert await app.async_setup_entry(hass, entry)
+    await asyncio.sleep(0)
+    assert entry.runtime_data.coordinator.data == {GUID: {"powerState": 0}}
+    assert entry.data[app.CONF_DEVICES][0]["guid"] == GUID
+    assert entry.data[app.CONF_USER_ID] == "123"
+    assert calls.count(("token", None)) == int(case not in ("restored", "poll_denied"))
+    setup.assert_awaited_once()
+    push.assert_called_once()
+    entries.async_forward_entry_setups.assert_awaited_once()
+
+
+@pytest.mark.parametrize("ttl, margin", [(60, 6), (300, 30), (3600, 300)])
+async def test_token_lifetime_and_restore(cloud, monkeypatch, ttl, margin):
+    client, replies, calls = cloud
+    now = 1_800_000_000
+    monkeypatch.setattr(api, "time", SimpleNamespace(time=lambda: now))
+    replies["token"][1]["expires_in"] = ttl
+    client.expires_at = 0
+    for _ in range(2):
+        await client.async_get_properties(GUID)
+    assert calls.count(("token", None)) == 1
+    assert client.expires_at == now + ttl
+    expiry = client.expires_at
+    now = expiry - margin - 1
+    assert client.token_valid
+    now += 1
+    assert not client.token_valid
+    await asyncio.gather(*(client.async_get_properties(GUID) for _ in range(3)))
+    assert calls.count(("token", None)) == 2
+    client.restore(access_token="new", expires_at=expiry, user_id="123", app_guid=APP_GUID)
+    assert client.token_valid
+    now = expiry
+    assert not client.token_valid
+
+
+async def test_first_query_builds_uid_after_login(cloud, monkeypatch):
+    client, _, calls = cloud
+    client.user_id = None
+    client.expires_at = 0
+    payloads = []
+    monkeypatch.setattr(api, "encrypt_payload", lambda obj: payloads.append(obj) or "stub")
+    await client.async_get_properties(GUID)
+    assert payloads[-1]["uid"] == "123"
+    assert calls.count(("token", None)) == 1
 
 
 @pytest.mark.parametrize("route", ["oauth", "get", "bind"])

@@ -1,4 +1,4 @@
-# Modified in the W76A-G2 fork for concurrent session renewal (1.14.0).
+# Modified in the W76A-G2 fork for concurrent and short-lived sessions (1.14.2).
 """Async client for the ROBAM / ROKI (老板电器) cloud API.
 
 The official Android app talks to ``api.myroki.com`` through an OkHttp stack
@@ -246,6 +246,7 @@ class RokiClient:
         self.token_type: str | None = None
         self.refresh_token: str | None = None
         self.expires_at: float = 0.0
+        self._renew_margin = 0.0
         self.user_id: str | None = None
         self.device_token: str = uuid.uuid4().hex[:16]
         self.app_guid: str | None = None
@@ -265,8 +266,12 @@ class RokiClient:
 
     @property
     def token_valid(self) -> bool:
-        # Renew five minutes before the server side expiry.
-        return bool(self.access_token) and time.time() < self.expires_at - 300
+        return bool(self.access_token) and time.time() < self.expires_at - self._renew_margin
+
+    def _set_expiry(self, expires_at: float) -> None:
+        # 保留真实到期时间。恢复旧配置时只知道剩余时长，按剩余时长计算一次。
+        self.expires_at = expires_at
+        self._renew_margin = min(300, max(0, expires_at - time.time()) / 10)
 
     def restore(
         self,
@@ -283,7 +288,7 @@ class RokiClient:
         self.access_token = access_token
         self.token_type = token_type
         self.refresh_token = refresh_token
-        self.expires_at = expires_at or 0.0
+        self._set_expiry(expires_at or 0.0)
         self.user_id = user_id
         if device_token:
             self.device_token = device_token
@@ -506,7 +511,7 @@ class RokiClient:
         # `expires_in` is usually seconds; guard against millisecond values.
         if expires_in > 10_000_000:
             expires_in //= 1000
-        self.expires_at = time.time() + (expires_in or 3600)
+        self._set_expiry(time.time() + (expires_in or 3600))
 
         if not self.user_id:
             try:
@@ -610,12 +615,17 @@ class RokiClient:
 
     # -- IoT properties / commands ---------------------------------------
 
+    async def _device_uid(self) -> str:
+        # 首次登录可能补齐 uid，已有 uid 时由 _request 统一检查令牌。
+        if not self.user_id:
+            await self.async_ensure_token()
+        return self.user_id or ""
+
     async def async_get_properties(self, device_id: str) -> dict[str, Any]:
-        await self.async_ensure_token()
         payload = await self._request(
             "GET",
             "/rest/iot/api/device/property/latest",
-            query={"deviceId": device_id, "uid": self.user_id or ""},
+            query={"deviceId": device_id, "uid": await self._device_uid()},
         )
         data = self._check(payload)
         properties = data.get("data")
@@ -626,14 +636,13 @@ class RokiClient:
     async def async_invoke(
         self, device_id: str, function: str | int, params: Mapping[str, Any]
     ) -> dict[str, Any]:
-        await self.async_ensure_token()
         payload = await self._request(
             "POST",
             "/rest/iot/api/device/function/invoke",
             body={
                 "messageId": int(time.time() * 1000),
                 "deviceId": device_id,
-                "uid": self.user_id or "",
+                "uid": await self._device_uid(),
                 "function": str(function),
                 "params": dict(params),
             },
@@ -643,13 +652,12 @@ class RokiClient:
     async def async_set_properties(
         self, device_id: str, properties: Mapping[str, Any]
     ) -> dict[str, Any]:
-        await self.async_ensure_token()
         payload = await self._request(
             "POST",
             "/rest/iot/api/device/property",
             body={
                 "deviceId": device_id,
-                "uid": self.user_id or "",
+                "uid": await self._device_uid(),
                 "properties": dict(properties),
             },
         )
@@ -670,7 +678,6 @@ class RokiClient:
         """
         if not device_ids:
             return {}
-        await self.async_ensure_token()
         payload = await self._request(
             "POST", "/rest/iot/api/device/info/state", body=list(device_ids)
         )

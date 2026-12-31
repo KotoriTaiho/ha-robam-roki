@@ -447,7 +447,7 @@ class Control:
             friendly_name=self.profile.MODEL + " 控制面板",
             icon="mdi:dishwasher",
             session=self.session,
-            version="1.14.1",
+            version="1.14.2",
             readings=self.readings,
             cycle_minutes=dict(self.learned),
             **self.menu,
@@ -495,10 +495,11 @@ class Control:
                         self.interrupt += 1
                         self.session = secrets.token_hex(8)
                 self._latest = (value, int(time.time()))
-            # 回读和电源推送由 apply_report 一次发布阶段与读数。普通推送仍即时通知。
+            # 新推送不能被前端仍在优先显示的旧回读遮住。阶段和读数只发布一次。
+            replace = target is not None or (self.last is not None and self.last != value)
             if self.stats:
-                self.stats.ingest("mqtt", value, publish=not pending and target is None)
-            if target is not None and not pending:
+                self.stats.ingest("mqtt", value, publish=not pending and not replace)
+            if replace and not pending:
                 self.cancel_power_sync()
                 self.apply_report(value)
         else:

@@ -32,6 +32,66 @@ def test_heartbeats_only_extend_online_time(panel, monkeypatch):
     assert not r.states and not r.sent
 
 
+def test_push_without_power_event_survives_repeated_stale_polls(panel, monkeypatch):
+    r = panel
+    clock = NS(t=100)
+    monkeypatch.setattr(stats, "time", NS(time=time.time, monotonic=lambda: clock.t))
+    stale = dict(powerState=0, workMode=0, workRemainSeconds=0, alarm=0, automaticReleaseSwitch=4)
+    r.c.data[GUID] = stale
+    r.p.stats.update()
+    first = r.states[-1][2]["readings"]
+    for elapsed in range(0, 91, 10):
+        clock.t = 100 + elapsed
+        r.status(1)
+        if elapsed % 30 == 0:
+            r.c.data[GUID] = dict(stale)
+            r.p.stats.update()
+        attrs = r.states[-1][2]
+        assert attrs["readings"]["powerState"] == attrs["wash"]["power"] == 1
+        assert attrs["readings"]["automaticReleaseSwitch"] == 4
+    assert first["powerState"] == 0 and len(r.states) == 2 and not r.sent
+    r.status(0, b"\x00")
+    assert len(r.states) == 2
+    r.status(0)
+    assert len(r.states) == 3 and r.states[-1][2]["readings"]["powerState"] == 0
+
+
+def test_push_updates_readings_without_changing_phase(panel):
+    r = panel
+    frame = bytearray(body(2, 4, 14))
+    frame[3] = 18
+    frame[20] += 3
+    frame.extend([10, 1, 1, 1, 2, 145, 1, 15, 1, 4])
+    r.status(2, frame)
+    frame[3] = 17
+    frame[-1] = 9  # Invalid detergent level must not turn into a usable value.
+    r.status(2, frame)
+    r.status(2, frame)
+    assert len(r.states) == 2
+    before, after = [s[2]["readings"] for s in r.states]
+    assert before["automaticReleaseSwitch"] == 4 and after["automaticReleaseSwitch"] is None
+    assert after["workRemainSeconds"] == 17 and after["currentWaterTemp"] == 401
+    assert after["workProgressState"] == 1 and after["additionalFunction"] == 14
+
+
+def test_missing_tlv_uses_cloud_only_until_cloud_failure(panel):
+    r = panel
+    r.c.data[GUID] = dict(powerState=1, workMode=1, automaticReleaseSwitch=4)
+    r.p.stats.update()
+    frame = bytearray(body(1, 1))
+    frame[20] += 1
+    r.status(1, frame + bytes([15, 1, 3]))
+    assert r.p.readings["automaticReleaseSwitch"] == 3
+    r.status(1)
+    assert r.p.readings["automaticReleaseSwitch"] == 4
+    r.c.last_update_success = False
+    r.p.stats.update()
+    assert r.p.readings == {}
+    r.status(1)
+    assert r.p.readings["automaticReleaseSwitch"] is None
+    assert r.p.readings["powerState"] == 1
+
+
 def test_same_status_and_late_cloud(panel, monkeypatch):
     r = panel
     clock = NS(t=100)
@@ -149,6 +209,9 @@ async def test_status_during_write_ack_is_not_deferred(panel):
     await asyncio.wait_for(r.ready.wait(), 1)
     r.status(0)
     assert r.states[-1][2]["wash"]["power"] == 0 and not write.done()
+    attrs = r.states[-1][2]
+    assert attrs["readings"]["powerState"] == 0
+    assert not attrs["report"] or attrs["report"]["power"] == 0
     r.feed(bytes([129, 0]))
     await write
 

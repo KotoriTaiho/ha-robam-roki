@@ -9,11 +9,11 @@ _LOGGER = logging.getLogger(__name__)
 MQTT_GRACE = 25  # 秒。云端状态曾落后 18 秒，新鲜的 MQTT 状态优先。
 
 # 只传面板实际使用的数值，避免暴露完整云端属性或依赖用户的实体名。
-PANEL_FIELDS = (
-    *KEYS.values(), "childLockState", "lackRinseState", "lackSaltState",
-    "dishwashingLiquidState", "rinseAgentLevel", "saltFlushingLevel",
-    "automaticReleaseSwitch", "reservationSettingTime", "automaticVentilationSwitch",
-)
+PANEL_FIELDS = {
+    **KEYS, "lock": "childLockState", "rinse": "lackRinseState", "salt": "lackSaltState",
+    "liquid_flag": "dishwashingLiquidState", "scheduled": "reservationSettingTime",
+    "auto_vent": "automaticVentilationSwitch", "extra": "additionalFunction",
+}
 
 
 class Passive:
@@ -27,6 +27,8 @@ class Passive:
         self.listeners = set()
         self.failed = False
         self._last_props = None
+        self._fields = PANEL_FIELDS | {s.field: s.cloud for s in panel.profile.LEVELS.values()}
+        self._cloud_readings = {}
         self._mqtt_until = 0.0
 
     def prefer_live(self, props):
@@ -54,6 +56,7 @@ class Passive:
             now = int(time.time())
             tracker = self.tracker
             before = self.live() if publish else None
+            readings = self.panel.readings
             previous_row = tracker.rows[-1] if tracker.rows else None
             last = dict(tracker.latest)
             if kind == "event":
@@ -77,6 +80,11 @@ class Passive:
                         data["power"] == 2 and data.get("progress") in (0, 1, 2)
                     )
                     self._mqtt_until = time.monotonic() + MQTT_GRACE if complete else 0.0
+                    # 缺失项沿用最近采纳的云端值。明确无效的扩展字段保留为未知。
+                    self.panel.readings = {
+                        key: number(data[field]) if field in data else self._cloud_readings.get(key)
+                        for field, key in self._fields.items()
+                    }
             if tracker.rows and tracker.rows[-1] is not previous_row:
                 self.panel.learn_cycle(tracker.rows[-1])
             if tracker.dirty:
@@ -84,7 +92,7 @@ class Passive:
                     self.store.async_delay_save(tracker.dump, 2)
                 tracker.dirty = False
                 tracker.persisted = now
-            if publish and self.live() != before:
+            if publish and (readings != self.panel.readings or self.live() != before):
                 self.panel.publish_state()
             if last != tracker.latest:
                 for refresh in tuple(self.listeners):
@@ -99,7 +107,7 @@ class Passive:
         props = (c.data or {}).get(self.panel.g)
         if not props or not getattr(c, "last_update_success", True):
             if self.panel.readings:
-                self.panel.readings = {}
+                self._cloud_readings = self.panel.readings = {}
                 if publish:
                     self.panel.publish_state()
             return
@@ -117,10 +125,10 @@ class Passive:
             if not v["alarm"] and not ending:
                 return
         self._mqtt_until = 0.0
-        readings = {k: number(props.get(k)) for k in PANEL_FIELDS}
+        readings = {k: number(props.get(k)) for k in self._fields.values()}
         readings["additionalFunction"] = v["extra"]
         changed = readings != self.panel.readings
-        self.panel.readings = readings
+        self._cloud_readings = self.panel.readings = readings
         self.ingest("status", v, publish=publish and not changed)
         if changed and publish:
             self.panel.publish_state()

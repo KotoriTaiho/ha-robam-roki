@@ -156,6 +156,12 @@ def test_admin_read_only(monkeypatch,with_stats):
             other=ns(mqtt_device_ids=ids,device_info_for=lambda g,dt=model:dict(dc="RXWJ",dt=dt))
             await m.setup(hass,entry,other)
             assert not handlers and not states and not hasattr(other,"w76g2_panel")
+        # 第二个账号在存储载入期间完成绑定时，不抢占全局服务或注册回调。
+        occupied=iter([False,False,True])
+        services.has_service=lambda *args:next(occupied)
+        await m.setup(hass,entry,c)
+        assert not handlers and not callbacks and not hasattr(c,"w76g2_panel")
+        services.has_service=lambda *args:False
         await m.setup(hass,entry,c)
         assert set(handlers)=={m.HISTORY,m.SERVICE}
         assert states[-1][2]["history_count"]==1 and "records" not in states[-1][2]

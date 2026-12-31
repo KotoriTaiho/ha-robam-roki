@@ -1,6 +1,6 @@
 /* UI · 洗碗机共用布局。保留旧卡片名、实体和服务，程序选择仅暂存于浏览器。 */
 (()=>{
-const version='1.12.1';
+const version='1.13.0';
 const stateId="sensor.w76g2_panel";
 // levels 描述可读档位，只有 level_limits 明确列出的项目才允许写入。
 function compatibleMenu(a){
@@ -41,23 +41,52 @@ function phaseTimes({start,end,steps,partial,uncertain}){
  }
  return [...spans]
 }
+// 三种预设只改变入口，控制弹窗和服务调用始终共用。
+const layouts={
+ standard:['标准','名称和运行状态',2],
+ compact:['紧凑','单行摘要',1],
+ detail:['详情','运行数据或耗材提示',3]
+};
+const layoutOf=c=>Object.hasOwn(layouts,c?.layout)?c.layout:'standard';
+class WEditor extends HTMLElement {
+ constructor(){
+  super();
+  const root=this.attachShadow({mode:'open'});
+  root.innerHTML='<style>fieldset{border:0;margin:0;padding:12px 0}legend{font-weight:600}label{display:flex;gap:12px;align-items:center;cursor:pointer;padding:12px;border:1px solid var(--divider-color,#9995);border-radius:12px;margin:6px 0}label:has(:checked){border-color:var(--primary-color,#048074)}input{accent-color:var(--primary-color,#048074)}small{display:block;color:var(--secondary-text-color);margin-top:3px}</style><fieldset><legend>卡片布局</legend>'+
+   Object.entries(layouts).map(([key,[name,hint]])=>'<label><input type="radio" name="layout" value="'+key+'"><span>'+name+'<small>'+hint+'</small></span></label>').join('')+'</fieldset>';
+  root.addEventListener('change',e=>{
+   this.cfg={...this.cfg,layout:e.target.value};
+   this.dispatchEvent(new CustomEvent('config-changed',{detail:{config:this.cfg},bubbles:true,composed:true}))
+  })
+ }
+ setConfig(c){
+  this.cfg=c;
+  this.shadowRoot.querySelector('input[value="'+layoutOf(c)+'"]').checked=true
+ }
+}
 class WPanel extends HTMLElement {
+ static getConfigElement(){return document.createElement('w76g2-panel-editor')}
+ static getStubConfig(){return {layout:'standard'}}
  constructor(){
   super();this.attachShadow({mode:'open'});this.$=id=>this.shadowRoot.getElementById(id);
   this.m=0;this.x=0;this.busy=false;this.trial=null;this.initialized=false;
  }
  setConfig(c){
-  this.cfg=c;this.watched=Object.values(c.entities);this.inputs=null;
-  if(!this.initialized)this.make();this.draw()
+  this.cfg=c;this.watched=Object.values(c.entities||{});this.inputs=null;
+  if(!this.initialized)this.make();
+  this.layout=layoutOf(c);
+  this.$('open').className=this.layout;
+  this.$('more').hidden=!c.entities;
+  this.draw()
  }
- getCardSize(){return 2}
- getGridOptions(){return {columns:12,rows:2,min_columns:6,min_rows:2}}
+ getCardSize(){return layouts[this.layout||'standard'][2]}
+ getGridOptions(){const rows=this.getCardSize();return {columns:12,rows,min_columns:6,min_rows:rows}}
  set hass(h){
   this.h=h;
   if(!this.cfg)return;
   const panel=h.states[stateId],a=panel?.attributes;
   const values=[h.connected,panel,a?.version,a?.catalog,a?.level_limits,a?.programs,a?.cycle_minutes,a?.seen,a?.report,a?.wash,a?.session,panel?.state,
-    ...this.watched.map(id=>h.states[id]?.state)];
+    a?.readings,...this.watched.map(id=>h.states[id]?.state)];
   if(this.inputs&&values.length===this.inputs.length&&values.every((v,i)=>v===this.inputs[i]))return;
   this.inputs=values;this.draw()
  }
@@ -76,7 +105,9 @@ class WPanel extends HTMLElement {
  '#editLevels{background:var(--pale);color:var(--sea);min-height:34px;font-size:13px;padding:0 10px;margin-left:auto;margin-right:6px}#levels{width:min(370px,calc(100vw - 24px))}#levels .picks{margin:16px 0 12px}#levelText{background:var(--pale);padding:12px;border-radius:12px;line-height:1.6;font-size:14px;margin-bottom:12px}#saveLevel{flex:1;background:var(--sea);color:white}#dropLevel{background:var(--pale);padding:0 20px}'+
  '#usageButton{display:flex;width:100%;justify-content:space-between;gap:8px;background:transparent;color:var(--sea);padding:0 2px;min-height:38px;font-size:14px;border-bottom:1px solid var(--divider-color,#ddd);border-radius:0;margin:-4px 0 12px}#usageButton small{font-weight:400}#usage h3{margin:18px 0 6px}#usage .supplies{grid-template-columns:repeat(min(2,var(--supply-count,3)),1fr)}#usage .supplies b{font-size:18px}#usage article{font-size:14px;border-bottom:1px solid var(--divider-color,#ddd);padding:12px 0;line-height:1.65}#usage details{margin:8px 0;font-size:13px}#usage summary{color:var(--sea);cursor:pointer}#usage small{line-height:1.65;overflow-wrap:anywhere}#usage header{position:sticky;top:0;background:var(--card-background-color,#fff)}'+
  '#usage .row{flex-wrap:wrap;gap:4px 10px}#usage header{z-index:1}#usage select{width:auto;max-width:55%;margin:0;padding:5px 8px;height:36px;font-size:13px}.cycles{margin:16px 0 6px}.cycles h3{margin:0!important}.timebar,.durations{display:flex;gap:2px}.timebar{height:7px;margin:10px 0 7px;overflow:hidden;border-radius:6px}.durations{flex-wrap:wrap;gap:4px 12px}.durations i{display:inline-block;border-radius:50%;height:8px;width:8px;margin-right:4px}#usage .use{margin:3px 0;color:var(--secondary-text-color,#66757a);font-size:13px}#usage .duration{font-weight:600;color:var(--primary-text-color);font-variant-numeric:tabular-nums}'+
- '</style><ha-card><button id="open"><span class="glyph">'+icon('dishwasher')+'</span><span class="grow"><strong>洗碗机</strong><small id="summary">读取状态中</small></span><span class="arrow">'+icon('chevron-right')+'</span></button></ha-card>'+
+ 'ha-card{display:block}#open.compact{padding:0 12px;gap:8px;min-height:44px}.compact .glyph{width:30px;height:30px;--mdc-icon-size:19px}.compact .grow{display:flex;align-items:center;gap:10px}.compact strong{flex-shrink:0;font-size:14px}.compact #summary{margin:0;flex:1;text-align:right}.compact .arrow{display:none}'+
+ '#facts{display:none}#open.detail{display:grid;grid-template-columns:auto 1fr auto;gap:10px 12px;padding:14px 16px}.detail #facts{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%;padding:10px 0;background:var(--pale);border-radius:13px;text-align:center}.detail #facts span+span{border-left:1px solid var(--divider-color,#9994)}#facts b{display:block;font-size:14px;line-height:1.6;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'+
+ '</style><ha-card><button id="open"><span class="glyph">'+icon('dishwasher')+'</span><span class="grow"><strong>洗碗机</strong><small id="summary">读取状态中</small></span><span class="arrow">'+icon('chevron-right')+'</span><span id="facts">'+[0,1,2].map(i=>'<span><small id="label'+i+'"></small><b id="value'+i+'"></b></span>').join('')+'</span></button></ha-card>'+
  '<dialog id="panel" aria-label="洗碗机控制"><header><div><strong>洗碗机</strong><small id="model"></small></div><button id="close" aria-label="关闭">'+icon('close')+'</button></header>'+
  '<div class="state row"><div><strong id="status"></strong><small id="detail"></small></div><button id="power">'+icon('power')+'开机</button><button id="off" hidden style="flex-shrink:0;color:#bd4134;border:1px solid #bd413461;padding:0 15px">'+icon('power')+'关机</button></div>'+
  '<button id="usageButton"><span>洗涤统计</span><small>耗水 · 耗电 · 阶段记录　›</small></button>'+
@@ -145,7 +176,7 @@ class WPanel extends HTMLElement {
   if(!before||q('pause').disabled||!this.running||before.expected!==this.running.expected||before.mode!==this.running.mode||before.session!==this.running.session)return;
   this.action({...before,operation:before.expected===2?'pause':'resume'})
  };
- q('open').onclick=()=>{this.error='';q('panel').showModal();this.draw()};
+ q('open').onclick=()=>{if(this.preview)return;this.error='';q('panel').showModal();this.draw()};
  q('close').onclick=()=>q('panel').close();
  this.resetBooking=()=>{q('book').checked=false;q('when').value='';this.target=null};
  q('panel').onclose=()=>{q('levels').close();this.resetHold();this.cancel();this.resetBooking();this.m=this.x=0;this.draw()};
@@ -349,7 +380,7 @@ class WPanel extends HTMLElement {
  async action(data){
   // 弹窗或长按期间面板可能被替换，发送前重新核对当前版本、能力和会话。
   this.draw();
-  if(this.busy||!this.compatible||this.h.connected===false||this.h.states[stateId]?.state!=='idle')return;
+  if(this.preview||this.busy||!this.compatible||this.h.connected===false||this.h.states[stateId]?.state!=='idle')return;
   const op=data.operation;
   if(op==='read'){
    if(this.$('refresh').disabled)return
@@ -372,7 +403,9 @@ class WPanel extends HTMLElement {
  draw(){
   if(!this.h||!this.cfg||!this.initialized)return;
   const h=this.h,q=this.$,s=h.states[stateId],a=this.a=s?.attributes||{};
-  const raw=k=>{const v=h.states[this.cfg.entities[k]]?.state;return v!=null&&/^\d+$/.test(v)?Number(v):null};
+  // 旧卡片显式指定的实体优先。新卡片自动绑定后端选中的设备。
+  const reading=k=>this.cfg.entities?.[k]?h.states[this.cfg.entities[k]]?.state:a.readings?.[k];
+  const raw=k=>{const v=reading(k);return v!=null&&/^\d+$/.test(v)?Number(v):null};
   const ms=Date.now(),expires=Number(a.seen)*1000+34000;
   const fresh=!!a.report&&Math.abs(ms-Number(a.seen)*1000)<34000;
   clearTimeout(this.timer);
@@ -413,13 +446,26 @@ class WPanel extends HTMLElement {
   const liquid=get('liquid_flag','dishwashingLiquidState');
   this.lowLiquid=connected&&!!levels.set_detergent&&liquid===1;
   const countdown=p===2&&flag===1&&remaining>0&&mode>0;
-  const appExtra=h.states[this.cfg.entities.additionalFunction]?.state;
+  const appExtra=reading('additionalFunction');
   const extra=fresh&&a.report.extra!=null?a.report.extra:/^\[\d+\]$/.test(appExtra)?Number(appExtra.slice(1,-1)):raw('additionalFunction');
   const booked=countdown?'预约中':'预约状态待确认';
   const bookingDetail=(names[mode]||'请查看设备')+(extra&&extras[extra]?' ＋ '+extras[extra]:'')+(remaining>0?' · 预约剩余 '+remaining+' 分钟':'');
   const summary=!connected?'暂不可用':this.lowLiquid?'缺洗碗液 · '+(reserved?'预约中':run?title+' · '+now:title):
     reserved?booked+' · '+bookingDetail:run?title+' · '+now:off&&!fanIdle?'关机或待机 · 点击打开面板':title;
-  if(q('summary').textContent!==summary)q('summary').textContent=summary;
+  const brief=this.layout==='detail'&&connected&&!this.lowLiquid?(reserved?booked:title):
+    this.layout==='compact'&&connected&&!reserved&&!this.lowLiquid?
+    (run?title+(left!=null&&left<1440?' · '+left+' 分钟':''):title):summary;
+  if(q('summary').textContent!==brief)q('summary').textContent=brief;
+  if(this.layout==='detail'){
+   const supply=(n,low)=>n===1?low:n===0?'未报警':'未知';
+   const facts=run||reserved?
+    [['程序',names[mode]||'未知'],[reserved?'预约剩余':'剩余时间',reserved?(countdown?remaining+' 分钟':'—'):(left!=null&&left<1440?left+' 分钟':'—')],['水温',washing&&!reserved?degrees(temp):'—']]:
+    [['光亮剂',off?'待开机':supply(get('rinse','lackRinseState'),'需补充')],['洗涤剂',off&&!this.lowLiquid?'待开机':supply(liquid,'缺洗碗液')],['洗碗盐',off?'待开机':supply(get('salt','lackSaltState'),'请核对')]];
+   facts.forEach(([name,value],i)=>{
+    q('label'+i).textContent=name;
+    q('value'+i).textContent=connected&&compatible?value:'—'
+   })
+  }
   if(!q('panel').open)return;
   q('usageButton').disabled=!compatible||!connected;
   q('status').textContent=connected?(idleFanLabel?'待机 · 风机开启':title):'暂不可用';
@@ -531,5 +577,14 @@ class WPanel extends HTMLElement {
     (this.trial.operation==='schedule')!==booking||(booking&&this.trial.target!==this.target)))this.cancel();
  }
 }
-if(!customElements.get('w76g2-panel'))customElements.define('w76g2-panel',WPanel);
+if(!customElements.get('w76g2-panel')){
+ customElements.define('w76g2-panel-editor',WEditor);
+ customElements.define('w76g2-panel',WPanel);
+ window.customCards??=[];
+ window.customCards.push({type:'w76g2-panel',name:'老板洗碗机',description:'自动匹配 W76A-G2，可选紧凑、标准或详情布局。',preview:true,
+  getEntitySuggestion:(_hass,id)=>id===stateId?Object.entries(layouts).map(([layout,[label]])=>({
+   label,config:{type:'custom:w76g2-panel',layout}
+  })):null
+ })
+}
 })();

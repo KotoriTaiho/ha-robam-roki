@@ -203,6 +203,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: RokiConfigEntry) -> bool
     await hass.config_entries.async_forward_entry_setups(
         entry, [Platform(platform) for platform in PLATFORMS]
     )
+    if getattr(coordinator, "w76g2_panel", None) and "frontend" in hass.config.components:
+        try:
+            from .w76g2_frontend import register
+
+            await register(hass, entry)
+        except Exception:
+            # 资源注册异常不应导致设备、服务和历史加载失败。
+            _LOGGER.exception("W76G2 前端注册失败，保留现有集成服务")
     return True
 
 

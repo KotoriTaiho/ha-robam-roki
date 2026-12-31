@@ -6,7 +6,7 @@ const p=await browser.newPage({viewport:{width:390,height:790},offline:true});
 p.setDefaultTimeout(2200);
 const errors=[];p.on('pageerror',e=>errors.push(e.message));
 await p.setContent('<style>body{font:15px "Microsoft YaHei",sans-serif;--secondary-text-color:#617177;--primary-text-color:#193039;color:#193039;background:#edf2f3}ha-card{display:block;background:#fff;border-radius:18px}</style><script>customElements.define("ha-icon",class extends HTMLElement{connectedCallback(){this.textContent=({"mdi:close":"×","mdi:power":"⏻","mdi:refresh":"↻","mdi:chevron-right":"›"})[this.getAttribute("icon")]||"◉"}})</script><w76g2-panel style="height:100px"></w76g2-panel>');
-const panelScript=path.resolve(__dirname,'../../w76g2-panel.js');
+const panelScript=path.resolve(__dirname,'../../custom_components/robam_roki/w76g2-panel.js');
 await p.addScriptTag({path:panelScript});
 const nextTarget=Function(fs.readFileSync(panelScript,'utf8').match(/function nextTarget[^]*?\n\}/)[0]+';return nextTarget')();
 const nearMidnight=Date.parse('2026-12-31T23:45:15+08:00')/1000;

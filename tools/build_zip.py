@@ -15,7 +15,7 @@ def build(out: Path) -> None:
     # Only committed files. Exclude local overrides, caches and development data.
     snapshot = subprocess.check_output(
         ["git", "-c", "core.autocrlf=false", "archive", "--format=zip", "HEAD",
-         COMPONENT, PANEL, "VERSION", "LICENSE"],
+         COMPONENT, "VERSION", "LICENSE"],
         cwd=ROOT,
     )
     with ZipFile(io.BytesIO(snapshot)) as source:
@@ -27,7 +27,7 @@ def build(out: Path) -> None:
             and "/overrides/" not in name
         }
         files[COMPONENT + "LICENSE"] = source.read("LICENSE")
-        panel = source.read(PANEL)
+        panel = files[COMPONENT + PANEL] = source.read(COMPONENT + PANEL)
         version = source.read("VERSION").decode().strip()
 
     if json.loads(files[COMPONENT + "manifest.json"])["domain"] != "robam_roki":

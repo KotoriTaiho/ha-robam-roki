@@ -52,7 +52,11 @@ async def setup(hass, entry, c):
     targets = [
         (g, profile) for g in c.mqtt_device_ids if (profile := resolve(c.device_info_for(g))) is not None
     ]
-    if len(targets) != 1 or any(hass.services.has_service("robam_roki", s) for s in (SERVICE, HISTORY)):
+
+    def occupied():
+        return any(hass.services.has_service("robam_roki", s) for s in (SERVICE, HISTORY))
+
+    if len(targets) != 1 or occupied():
         return
     store = Store(hass, 1, "robam_roki.w76g2_" + entry.entry_id)
     guid, profile = targets[0]
@@ -62,7 +66,6 @@ async def setup(hass, entry, c):
     panel = Control(hass, c, guid, store, profile=profile, transport=MQTTTransport(c, codec))
     saved = await store.async_load() or {}
     panel.restore(saved)
-    c.w76g2_panel = panel
     if hasattr(c, "async_add_listener"):
         estimate = phase_module(profile.MODEL)
         usage_store = Store(hass, 1, "robam_roki.w76g2_usage_" + entry.entry_id)
@@ -73,7 +76,12 @@ async def setup(hass, entry, c):
             # 统计损坏时仍允许独立控制，禁止用空历史覆盖原文件。
             panel.stats = Passive(panel, None, None)
             panel.stats.failed = True
-        panel.stats.update()
+    # 读取存储期间其他账号可能已完成绑定。最终检查到注册之间不能再让出事件循环。
+    if occupied():
+        return
+    c.w76g2_panel = panel
+    if panel.stats is not None:
+        panel.stats.update(publish=False)  # 服务注册后再发布一次完整初始状态。
         entry.async_on_unload(c.async_add_listener(panel.stats.update))
 
     async def handler(call):

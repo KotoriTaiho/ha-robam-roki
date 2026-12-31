@@ -1,6 +1,7 @@
 {
   "domain": "robam_roki",
   "name": "ROBAM ROKI",
+  "after_dependencies": ["frontend"],
   "categories": [
     "appliances_cleaning",
     "water.water_treatment"

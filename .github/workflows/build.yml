@@ -30,7 +30,7 @@ jobs:
           path: dist/robam_roki.zip
           archive: false
           if-no-files-found: error
-      - name: HA custom_components directory (integration only)
+      - name: HA custom_components directory (integration with embedded panel)
         uses: actions/upload-artifact@v7
         with:
           path: dist/robam_roki-custom_components.zip

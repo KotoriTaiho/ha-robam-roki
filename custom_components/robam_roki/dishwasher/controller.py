@@ -323,6 +323,7 @@ class Control:
         self.learned = {}
         self.save_failed = False
         self.stats = None
+        self.readings = {}
         self.init_runtime()
         self.channel = Channel(guid, profile, self._generation, self._notify, self._end_precheck)
 
@@ -446,7 +447,8 @@ class Control:
             friendly_name=self.profile.MODEL + " 控制面板",
             icon="mdi:dishwasher",
             session=self.session,
-            version="1.12.1",
+            version="1.13.0",
+            readings=self.readings,
             cycle_minutes=dict(self.learned),
             **self.menu,
             history_count=len(self.records),

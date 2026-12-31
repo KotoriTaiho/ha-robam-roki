@@ -3,10 +3,17 @@
 import logging
 import time
 
-from .dishwasher.statistics import WINDOW, Tracker, cloud, terminal
+from .dishwasher.statistics import KEYS, WINDOW, Tracker, cloud, number, terminal
 
 _LOGGER = logging.getLogger(__name__)
 MQTT_GRACE = 25  # 秒。云端状态曾落后 18 秒，新鲜的 MQTT 状态优先。
+
+# 只传面板实际使用的数值，避免暴露完整云端属性或依赖用户的实体名。
+PANEL_FIELDS = (
+    *KEYS.values(), "childLockState", "lackRinseState", "lackSaltState",
+    "dishwashingLiquidState", "rinseAgentLevel", "saltFlushingLevel",
+    "automaticReleaseSwitch", "reservationSettingTime", "automaticVentilationSwitch",
+)
 
 
 class Passive:
@@ -87,31 +94,36 @@ class Passive:
                 _LOGGER.warning("W76G2 passive statistics unavailable")
             self.failed = True
 
-    def update(self):
+    def update(self, *, publish=True):
         c = self.panel.c
-        if getattr(c, "last_update_success", True):
-            props = (c.data or {}).get(self.panel.g)
-            # A successful cloud read gives us a new properties dict. Other
-            # devices and partial failures reuse this same cached object.
-            if props and props is not self._last_props:
-                self._last_props = props
-                v = cloud(props)
-                # Consume even skipped references so another appliance's update
-                # cannot replay an old cloud result when the grace period ends.
-                if self._mqtt_until and time.monotonic() < self._mqtt_until:
-                    run = self.tracker.active
-                    # The final status can precede 141/12. The tracker still
-                    # checks elapsed time, stop/fault flags and ambiguity.
-                    ending = (
-                        run
-                        and run["left"] <= 2
-                        and run["ticks"] >= 2
-                        and terminal(v, self.tracker.profile)
-                    )
-                    if not v["alarm"] and not ending:
-                        return
-                self._mqtt_until = 0.0
-                self.ingest("status", v)
+        props = (c.data or {}).get(self.panel.g)
+        if not props or not getattr(c, "last_update_success", True):
+            if self.panel.readings:
+                self.panel.readings = {}
+                if publish:
+                    self.panel.publish_state()
+            return
+        if props is self._last_props:
+            return
+        # 即使云端数据暂时被跳过，也不可因其他设备刷新而重放这个旧对象。
+        self._last_props = props
+        v = cloud(props)
+        if self._mqtt_until and time.monotonic() < self._mqtt_until:
+            run = self.tracker.active
+            ending = (
+                run and run["left"] <= 2 and run["ticks"] >= 2
+                and terminal(v, self.tracker.profile)
+            )
+            if not v["alarm"] and not ending:
+                return
+        self._mqtt_until = 0.0
+        readings = {k: number(props.get(k)) for k in PANEL_FIELDS}
+        readings["additionalFunction"] = v["extra"]
+        changed = readings != self.panel.readings
+        self.panel.readings = readings
+        self.ingest("status", v, publish=publish and not changed)
+        if changed and publish:
+            self.panel.publish_state()
 
     async def flush(self):
         if self.store is not None:

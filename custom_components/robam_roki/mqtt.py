@@ -1,3 +1,4 @@
+# Modified in the W76A-G2 fork for MQTT connection recovery (1.14.1).
 """MQTT transport for ROBAM / ROKI hoods that are not IoT/SSE devices.
 
 Devices with ``deviceSource == 0`` are controlled through the vendor's MQTT
@@ -28,6 +29,7 @@ _LOGGER = logging.getLogger(__name__)
 MQTT_HOST = "mqtt.myroki.com"
 MQTT_PORT = 1883
 MQTT_KEEPALIVE = 30
+MQTT_IO_TIMEOUT = 5  # 心跳写入和关闭连接的最长等待秒数
 MQTT_SIGN_KEY = "Kp0lxmm1"  # ApiSecurityExample.hmacSha256 key in MqttBus
 MQTT_DEVICE_TYPE = "RKDRD"
 
@@ -256,7 +258,6 @@ class RokiMqttClient:
         self._writer: asyncio.StreamWriter | None = None
         self._write_lock = asyncio.Lock()
         self._last_rx = 0.0
-        self._ping_task: asyncio.Task[None] | None = None
 
     @property
     def connected(self) -> bool:
@@ -280,17 +281,10 @@ class RokiMqttClient:
     async def async_stop(self) -> None:
         self._closing = True
         self._connected.clear()
-        for task in (self._ping_task, self._task):
-            if task is not None:
-                task.cancel()
-                try:
-                    await task
-                except asyncio.CancelledError:
-                    pass
-                except Exception as err:  # noqa: BLE001
-                    _LOGGER.debug("MQTT task ended: %s", err)
-        self._ping_task = None
-        self._task = None
+        if self._task is not None:
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
+            self._task = None
         await self._async_close_writer()
 
     async def async_publish(self, topic: str, payload: bytes, timeout: float = 10.0) -> None:
@@ -301,15 +295,19 @@ class RokiMqttClient:
         body = struct.pack(">H", len(raw_topic)) + raw_topic + payload
         packet = b"\x30" + _remaining_length(len(body)) + body
         try:
-            async with self._write_lock:
-                if self._writer is None:
-                    raise RokiMqttError("MQTT is not connected")
-                self._writer.write(packet)
-                await self._writer.drain()
+            await self._async_write(packet, timeout)
         except (OSError, RuntimeError) as err:
-            raise RokiMqttError(f"MQTT publish failed: {err}") from err
+            raise RokiMqttError(f"MQTT publish failed: {type(err).__name__}") from err
 
     # -- internals --------------------------------------------------------
+
+    async def _async_write(self, packet: bytes, timeout: float) -> None:
+        writer = self._writer
+        async with asyncio.timeout(timeout), self._write_lock:
+            if writer is None or writer is not self._writer or not self.connected:
+                raise RokiMqttError("MQTT is not connected")
+            writer.write(packet)
+            await writer.drain()
 
     async def _async_run(self) -> None:
         backoff = 2.0
@@ -319,21 +317,16 @@ class RokiMqttClient:
                 backoff = 2.0
                 self._connected.set()
                 _LOGGER.debug("ROKI MQTT connected to %s:%s", self.host, self.port)
-                self._ping_task = asyncio.create_task(self._async_ping())
-                await self._async_read_loop()
+                # 任一侧失败都取消另一侧，无需等半开连接返回 EOF。
+                async with asyncio.TaskGroup() as group:
+                    group.create_task(self._async_ping())
+                    await self._async_read_loop()
             except asyncio.CancelledError:
                 raise
             except Exception as err:  # noqa: BLE001 - keep reconnecting
                 _LOGGER.debug("ROKI MQTT connection problem: %s", err)
             finally:
                 self._connected.clear()
-                if self._ping_task is not None:
-                    self._ping_task.cancel()
-                    try:
-                        await self._ping_task
-                    except asyncio.CancelledError:
-                        pass
-                    self._ping_task = None
                 await self._async_close_writer()
             if self._closing:
                 break
@@ -391,16 +384,8 @@ class RokiMqttClient:
         while not self._closing:
             await asyncio.sleep(MQTT_KEEPALIVE / 2)
             if time.monotonic() - self._last_rx > MQTT_KEEPALIVE * 2.5:
-                _LOGGER.debug("ROKI MQTT keepalive expired")
-                await self._async_close_writer()
-                return
-            try:
-                async with self._write_lock:
-                    if self._writer is not None:
-                        self._writer.write(b"\xc0\x00")
-                        await self._writer.drain()
-            except (OSError, RuntimeError):
-                return
+                raise RokiMqttError("MQTT keepalive expired")
+            await self._async_write(b"\xc0\x00", MQTT_IO_TIMEOUT)
 
     async def _read_packet(self) -> tuple[int, bytes]:
         assert self._reader is not None
@@ -440,6 +425,11 @@ class RokiMqttClient:
         if writer is not None:
             writer.close()
             try:
-                await writer.wait_closed()
+                async with asyncio.timeout(MQTT_IO_TIMEOUT):
+                    await writer.wait_closed()
+            except asyncio.CancelledError:
+                writer.transport.abort()
+                raise
             except Exception as err:  # noqa: BLE001
-                _LOGGER.debug("Closing the MQTT socket failed: %s", err)
+                writer.transport.abort()
+                _LOGGER.debug("Closing the MQTT socket failed: %s", type(err).__name__)

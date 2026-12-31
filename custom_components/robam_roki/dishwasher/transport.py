@@ -31,7 +31,12 @@ class MQTTTransport:
             return False
         cmd = p[17]
         wait = self.pending
-        matching = wait is not None and wait[0] == cmd
+        # 换连接后的状态仍即时发布，但不能完成旧连接上的查询或写入。
+        matching = (
+            wait is not None and wait[0] == cmd
+            and wait[2] is self.coordinator._mqtt
+            and wait[3] is getattr(wait[2], "_writer", None)
+        )
         waiting = matching and not wait[1].done()
         try:
             kind, value = self.codec.decode(channel.profile, cmd, p[18:], broadcast)
@@ -102,7 +107,7 @@ class MQTTTransport:
                     "连接或状态已变化",
                 )
                 require(time.monotonic() < deadline, "写锁等待超时或预查已过期，请刷新")
-                self.pending = (response, future)
+                self.pending = (response, future, m, writer)
                 self._received = now
                 if not reading:
                     channel.before_write()

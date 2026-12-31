@@ -159,7 +159,7 @@ async def test_blocked_stop_restores_statistics(rig):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("fault", ["ack", "drain"])
+@pytest.mark.parametrize("fault", ["ack", "drain", "writer", "client", "malformed"])
 async def test_post_write_timeout_only_reads(rig, monkeypatch, fault):
     p = rig.panel
     rig.reply = body(0, 0)
@@ -171,11 +171,51 @@ async def test_post_write_timeout_only_reads(rig, monkeypatch, fault):
             rig.reply = body(1, 0)
             if fault == "drain":
                 await asyncio.Event().wait()
+            if fault in ("writer", "client", "malformed"):
+                if fault == "client":
+                    rig.c._mqtt = NS(**vars(rig.c._mqtt))
+                else:
+                    rig.c._mqtt._writer = NS(**vars(rig.c._mqtt._writer))
+                ack = b"" if fault == "malformed" else b"\x00"
+                p.receive(_topic(), GUID.encode() + bytes([129]) + ack)
 
     rig.c._mqtt._writer.drain = drain
     await asyncio.wait_for(p.perform({"operation": "power"}), 1)
     assert rig.frames == [134, 128, 134] and p.transport.pending is None
     assert (p.records[-1]["ack"], p.records[-1]["result"]) == ("timeout", "unconfirmed")
+
+
+@pytest.mark.asyncio
+async def test_ack_already_received_survives_disconnect(rig):
+    await rig.panel.exchange("read")
+
+    async def drain():
+        rig.c._mqtt._writer = None
+
+    rig.c._mqtt._writer.drain = drain
+    await rig.panel.exchange("power_off")
+    assert rig.frames == [134, 128]
+
+
+@pytest.mark.asyncio
+async def test_reconnected_status_is_live_but_cannot_complete_old_read(rig, monkeypatch):
+    monkeypatch.setattr(g2, "TIMING", g2.TIMING._replace(reply=0.04))
+    p = rig.panel
+    rig.reply = None
+    published = []
+    p.stats = NS(live=dict, ingest=lambda kind, value, publish: published.append(publish))
+
+    async def drain():
+        rig.c._mqtt._writer = NS(**vars(rig.c._mqtt._writer))
+        p.receive(_topic(), GUID.encode() + bytes([135]) + body(1, 1))
+
+    rig.c._mqtt._writer.drain = drain
+    with pytest.raises(TimeoutError):
+        await p.exchange("read")
+    assert published == [True] and p.transport.pending is None
+    with pytest.raises(ctl.NotSent):
+        await p.exchange("power_off")
+    assert rig.frames == [134]
 
 
 @pytest.mark.asyncio
